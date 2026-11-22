@@ -7284,7 +7284,7 @@ function renderPlatform(host){
     '<div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">When on, any student can buy the self-study course: after paying, the student chooses the course length and the live-class schedule, and Asha teaches a private section on that schedule, fully automatically. Only the administrator can see these sections; professors never get them. Turning this off stops new self-study sign-ups; students already enrolled continue.</div>'+
     '<label style="display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;"><input type="checkbox" id="pfSelfStudy"'+((s.self_study_enabled===false)?'':' checked')+' style="width:auto;"> Self-study is available platform-wide</label>'+
     '<button class="btn btn-primary" id="pfSaveSelfStudy" style="margin-top:12px;">Save</button></div>'+
-    '<div class="card" style="max-width:980px;margin-bottom:18px;"><h3>Self-study students</h3><div id="pfSSKey" style="font-size:13px;margin-bottom:12px;"></div><div id="pfSSList" style="font-size:13px;">Loading\u2026</div></div>'+
+    '<div class="card" style="max-width:1280px;margin-bottom:18px;"><h3>Self-study students</h3><div id="pfSSKey" style="font-size:13px;margin-bottom:12px;"></div><div id="pfSSList" style="font-size:13px;">Loading\u2026</div></div>'+
     '<div class="card" style="max-width:680px;"><h3>Author bio &amp; photo</h3><div style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px;">Shown on the textbook’s “About the Author” page.</div>'+
     '<div class="field"><label>Author name</label><input id="pfName" value="'+esc(s.author_name||'')+'"></div>'+
     '<div class="field"><label>Subtitle (optional — leave blank to keep the founder line)</label><input id="pfSub" value="'+esc(s.author_subtitle||'')+'"></div>'+
@@ -7331,26 +7331,102 @@ function loadSelfStudyAdmin(){
     if(r.error){ host.textContent=r.error.message; return; }
     var rows=r.data||[];
     if(!rows.length){ host.innerHTML='<div class="muted">No self-study students yet.</div>'; return; }
-    var lab={awaiting_payment:'Awaiting payment',awaiting_setup:'Paid — choosing schedule',active:'Active',completed:'Completed',cancelled:'Cancelled'};
-    host.innerHTML='<table class="tbl" style="width:100%;"><tr><th align="left">Student</th><th align="left">Status</th><th>Weeks</th><th>Classes held</th><th align="left">Next class</th><th align="left">Ends</th><th></th></tr>'+
-      rows.map(function(x){
-        return '<tr><td>'+esc(x.name||x.email||x.student_id)+(x.email&&x.name?'<div class="muted" style="font-size:11.5px;">'+esc(x.email)+'</div>':'')+'</td>'+
-          '<td>'+esc(lab[x.status]||x.status)+(x.paid_by?'<div class="muted" style="font-size:11.5px;">'+esc(x.paid_by==='admin'?'comped':(x.paid_by==='waiver'?'fee waived':'Stripe'))+'</div>':'')+'</td>'+
-          '<td align="center">'+(x.weeks||'—')+'</td><td align="center">'+(x.classes?(x.held+' / '+x.classes):'—')+'</td>'+
-          '<td>'+(x.next_at?esc(new Date(x.next_at).toLocaleString()):'—')+'</td><td>'+(x.ends_at?esc(new Date(x.ends_at).toLocaleDateString()):'—')+'</td>'+
-          '<td style="white-space:nowrap;">'+(x.status==='awaiting_payment'?'<button class="btn btn-ghost btn-sm" data-sscomp="'+x.course_id+'">Comp (free)</button> ':'')+
-          (x.status==='active'&&!x.held?'<button class="btn btn-ghost btn-sm" data-ssreset="'+x.course_id+'">Let student reschedule</button> ':'')+
-          (x.status==='active'||x.status==='completed'?'<button class="btn btn-ghost btn-sm" data-ssintg="'+x.course_id+'">Integrity</button> ':'')+
-          '<button class="btn btn-ghost btn-sm" data-ssopen="'+x.course_id+'">Open</button></td></tr>';
-      }).join('')+'</table>';
-    Array.prototype.forEach.call(host.querySelectorAll('[data-sscomp]'), function(b){ b.addEventListener('click', function(){ sb.rpc('fd_selfstudy_admin_comp',{p_course:b.getAttribute('data-sscomp')}).then(loadSelfStudyAdmin); }); });
-    Array.prototype.forEach.call(host.querySelectorAll('[data-ssreset]'), function(b){ b.addEventListener('click', function(){ sb.rpc('fd_selfstudy_admin_reset',{p_course:b.getAttribute('data-ssreset')}).then(loadSelfStudyAdmin); }); });
-    Array.prototype.forEach.call(host.querySelectorAll('[data-ssintg]'), function(b){ b.addEventListener('click', function(){ openSelfStudyIntegrity(b.getAttribute('data-ssintg')); }); });
-    Array.prototype.forEach.call(host.querySelectorAll('[data-ssopen]'), function(b){ b.addEventListener('click', function(){
-      State.ssOpenCourse=b.getAttribute('data-ssopen'); State.teachCourseId=State.ssOpenCourse;
-      loadCourses().then(function(){ var sel=$('coursePick'); if(sel){ sel.value=State.ssOpenCourse; } switchView('gradebook'); });
-    }); });
+    renderSelfStudyOverview(host, rows);
   }, function(){ host.textContent='Could not load self-study students.'; });
+}
+
+/* Admin overview of every self-study student: summary tiles, then one row per
+   student with the same weighted components and total the student sees under
+   My progress (so "certificate" here matches what the student can download),
+   live classes held, integrity flags, and the row actions. */
+var SS_LAB={awaiting_payment:'Awaiting payment',awaiting_setup:'Paid — choosing schedule',active:'Active',completed:'Completed',cancelled:'Cancelled'};
+function renderSelfStudyOverview(host, rows){
+  var started = rows.filter(function(x){ return x.status==='active'||x.status==='completed'; });
+  var stripe = rows.filter(function(x){ return x.paid_by && x.paid_by!=='admin' && x.paid_by!=='waiver'; }).length;
+  var tile=function(id,label,val){ return '<div style="flex:1;min-width:120px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface);"><div style="font-size:11px;color:var(--text-subtle);text-transform:uppercase;letter-spacing:1px;">'+label+'</div><div id="'+id+'" style="font-size:22px;color:var(--text-bright);font-family:\'Instrument Serif\',serif;">'+val+'</div></div>'; };
+  var price = (State.settings && State.settings.price_cents) ? State.settings.price_cents : 0;
+  host.innerHTML =
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">'+
+      tile('ssTStudents','Students',rows.length)+
+      tile('ssTActive','Active',rows.filter(function(x){return x.status==='active';}).length)+
+      tile('ssTPending','Not started',rows.filter(function(x){return x.status==='awaiting_payment'||x.status==='awaiting_setup';}).length)+
+      tile('ssTAvg','Average total','…')+
+      tile('ssTCert','At certificate level','…')+
+      tile('ssTRev','Paid via Stripe',stripe+(price?' <span style="font-size:13px;color:var(--text-muted);">≈ '+esc(money(stripe*price, (State.settings&&State.settings.currency)||'usd'))+'</span>':''))+
+    '</div>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:10px;flex-wrap:wrap;">'+
+      '<div class="muted" style="font-size:12px;">Totals use the course weights with untaken exams counted as 0, exactly as the student sees them. The certificate needs '+Math.round(COMPLETION_THRESHOLD*100)+'%.</div>'+
+      '<button class="btn btn-ghost btn-sm" id="ssCsv">Download CSV</button></div>'+
+    '<div style="overflow-x:auto;"><table class="tbl" style="width:100%;font-size:12.5px;"><tr><th align="left">Student</th><th align="left">Status</th><th>Classes</th><th>Reading</th><th>Quizzes</th><th>Arenas</th><th>Attend.</th><th>Midterm</th><th>Final</th><th>Total</th><th>Flags</th><th align="left">Ends</th><th></th></tr>'+
+    rows.map(function(x){
+      var live = x.status==='active'||x.status==='completed';
+      var cell=function(k){ return '<td align="center" data-ssc="'+x.course_id+':'+k+'">'+(live?'<span class="muted">…</span>':'—')+'</td>'; };
+      return '<tr><td>'+esc(x.name||x.email||x.student_id)+(x.email&&x.name?'<div class="muted" style="font-size:11px;">'+esc(x.email)+'</div>':'')+'</td>'+
+        '<td>'+esc(SS_LAB[x.status]||x.status)+(x.paid_by?'<div class="muted" style="font-size:11px;">'+esc(x.paid_by==='admin'?'comped':(x.paid_by==='waiver'?'fee waived':'Stripe'))+'</div>':'')+
+          (x.weeks?'<div class="muted" style="font-size:11px;">'+x.weeks+' weeks</div>':'')+'</td>'+
+        '<td align="center">'+(x.classes?(x.held+' / '+x.classes):'—')+(x.next_at?'<div class="muted" style="font-size:10.5px;" title="Next class">'+esc(new Date(x.next_at).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}))+'</div>':'')+'</td>'+
+        cell('reading')+cell('quizzes')+cell('arenas')+cell('attendance')+cell('midterm')+cell('final')+cell('total')+cell('flags')+
+        '<td>'+(x.ends_at?esc(new Date(x.ends_at).toLocaleDateString()):'—')+'</td>'+
+        '<td style="white-space:nowrap;">'+(x.status==='awaiting_payment'?'<button class="btn btn-ghost btn-sm" data-sscomp="'+x.course_id+'">Comp (free)</button> ':'')+
+        (x.status==='active'&&!x.held?'<button class="btn btn-ghost btn-sm" data-ssreset="'+x.course_id+'">Let student reschedule</button> ':'')+
+        (live?'<button class="btn btn-ghost btn-sm" data-ssintg="'+x.course_id+'">Integrity</button> ':'')+
+        '<button class="btn btn-ghost btn-sm" data-ssopen="'+x.course_id+'">Open</button></td></tr>';
+    }).join('')+'</table></div>';
+
+  Array.prototype.forEach.call(host.querySelectorAll('[data-sscomp]'), function(b){ b.addEventListener('click', function(){ sb.rpc('fd_selfstudy_admin_comp',{p_course:b.getAttribute('data-sscomp')}).then(loadSelfStudyAdmin); }); });
+  Array.prototype.forEach.call(host.querySelectorAll('[data-ssreset]'), function(b){ b.addEventListener('click', function(){ sb.rpc('fd_selfstudy_admin_reset',{p_course:b.getAttribute('data-ssreset')}).then(loadSelfStudyAdmin); }); });
+  Array.prototype.forEach.call(host.querySelectorAll('[data-ssintg]'), function(b){ b.addEventListener('click', function(){ openSelfStudyIntegrity(b.getAttribute('data-ssintg')); }); });
+  Array.prototype.forEach.call(host.querySelectorAll('[data-ssopen]'), function(b){ b.addEventListener('click', function(){
+    State.ssOpenCourse=b.getAttribute('data-ssopen'); State.teachCourseId=State.ssOpenCourse;
+    loadCourses().then(function(){ var sel=$('coursePick'); if(sel){ sel.value=State.ssOpenCourse; } switchView('gradebook'); });
+  }); });
+
+  // Fill the grade columns per student, and the integrity flag totals.
+  var stats = {};   // course_id -> {reading,...,total,flags}
+  function put(cid, k, html){ var td=host.querySelector('[data-ssc="'+cid+':'+k+'"]'); if(td){ td.innerHTML=html; } }
+  function pct(v){ return (v===null||v===undefined)?'—':Math.round(v*100)+'%'; }
+  var ids = started.map(function(x){ return x.course_id; });
+  var flagsP = ids.length ? sb.from('fd_proctor_events').select('course_id,violations').in('course_id', ids).then(function(r){
+    var f={}; (r.data||[]).forEach(function(e){ f[e.course_id]=(f[e.course_id]||0)+(e.violations||0); });
+    ids.forEach(function(cid){ var n=f[cid]||0; (stats[cid]=stats[cid]||{}).flags=n;
+      put(cid,'flags', n?'<a href="#" data-ssflag="'+cid+'" style="color:var(--amber);font-weight:600;">'+n+'</a>':'<span class="muted">0</span>'); });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-ssflag]'), function(a){ a.addEventListener('click', function(ev){ ev.preventDefault(); openSelfStudyIntegrity(a.getAttribute('data-ssflag')); }); });
+  }, function(){}) : Promise.resolve();
+  var gradeP = Promise.all(started.map(function(x){
+    return computeCompletion(x.course_id, x.student_id, { noSync:true }).then(function(res){
+      var st = stats[x.course_id] = stats[x.course_id] || {};
+      if(!res){ ['reading','quizzes','arenas','attendance','midterm','final','total'].forEach(function(k){ put(x.course_id,k,'—'); }); return; }
+      res.comps.forEach(function(c){
+        var label=String(c[0]||''), isExam=(c[3]===true||c[3]===false);
+        var k = label==='Reading'?'reading':label==='Quizzes'?'quizzes':label==='Arenas'?'arenas':label==='Attendance'?'attendance':
+                (isExam && /final/i.test(label))?'final':(isExam?'midterm':null);
+        if(!k){ return; }
+        st[k] = c[3]===true ? null : c[1];
+        put(x.course_id, k, c[3]===true ? '<span class="muted" title="Not taken yet">—</span>' : pct(c[1]));
+      });
+      st.total = res.total;
+      ['reading','quizzes','arenas','attendance','midterm','final'].forEach(function(k){ if(!(k in st)){ put(x.course_id,k,'<span class="muted" title="Not part of this course’s grade">—</span>'); } });
+      var ok = res.total >= COMPLETION_THRESHOLD;
+      put(x.course_id,'total','<b style="color:'+(ok?'var(--green)':'var(--text-bright)')+';">'+pct(res.total)+'</b>'+(ok?'<div style="font-size:10.5px;color:var(--green);">certificate</div>':''));
+    }, function(){ put(x.course_id,'total','?'); });
+  }));
+  Promise.all([gradeP, flagsP]).then(function(){
+    var totals = started.map(function(x){ return stats[x.course_id] && stats[x.course_id].total; }).filter(function(v){ return typeof v==='number'; });
+    var avg = totals.length ? totals.reduce(function(a,b){return a+b;},0)/totals.length : null;
+    if($('ssTAvg')){ $('ssTAvg').textContent = avg===null?'—':Math.round(avg*100)+'%'; }
+    if($('ssTCert')){ $('ssTCert').textContent = totals.filter(function(v){ return v>=COMPLETION_THRESHOLD; }).length + ' of ' + started.length; }
+  });
+
+  $('ssCsv').addEventListener('click', function(){
+    var head=['Student','Email','Status','Paid by','Weeks','Starts','Ends','Classes held','Classes total','Reading %','Quizzes %','Arenas %','Attendance %','Midterm %','Final %','Total %','Certificate','Integrity flags'];
+    var q=function(v){ v=(v===null||v===undefined)?'':String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+    var p=function(v){ return (typeof v==='number')?Math.round(v*1000)/10:''; };
+    var lines=[head.join(',')].concat(rows.map(function(x){ var st=stats[x.course_id]||{};
+      return [x.name||'',x.email||'',SS_LAB[x.status]||x.status,x.paid_by||'',x.weeks||'',x.starts_on||'',x.ends_at?String(x.ends_at).slice(0,10):'',x.held||0,x.classes||'',
+        p(st.reading),p(st.quizzes),p(st.arenas),p(st.attendance),p(st.midterm),p(st.final),p(st.total),(typeof st.total==='number'&&st.total>=COMPLETION_THRESHOLD)?'yes':'no',st.flags||0].map(q).join(','); }));
+    var blob=new Blob([lines.join('\n')],{type:'text/csv'}); var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob); a.download='self-study-students-'+new Date().toISOString().slice(0,10)+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+  });
 }
 /* Integrity records for one self-study student: proctored midterm/final plus
    every camera-proctored chapter quiz (exam_id 'quiz-ch<N>-<course>'). */
@@ -10976,12 +11052,22 @@ function loadBadges() {
 function loadCompletion() {
   var host = $('completionPanel'); if (!host) { return; }
   if (!State.user) { host.innerHTML = ''; return; }
-  var uid = State.user.id;
   // Use the student's primary course: a professor course if joined, else self-study.
   var courseId = State.payCourseId || State.selfCourseId;
   if (!courseId) { host.innerHTML = ''; return; }
+  computeCompletion(courseId, State.user.id).then(function(res){
+    if (!res) { host.innerHTML = ''; return; }
+    renderCompletion(host, res.course, res.comps, res.total);
+  });
+}
 
-  capstoneSync(courseId).then(function(){ return Promise.all([
+/* The weighted course total behind the certificate, for any student in a course
+   (the student's own My progress panel, and the admin self-study overview).
+   Resolves {course, comps:[[label, score0to1, weight, notTaken]], total} or null. */
+function computeCompletion(courseId, uid, opts) {
+  opts = opts || {};
+  var pre = opts.noSync ? Promise.resolve() : capstoneSync(courseId);
+  return pre.then(function(){ return Promise.all([
     sb.from('fd_course').select('id,title,owner_id,is_self_study,weight_reading,weight_quizzes,weight_arenas,weight_midterm,weight_final,weight_attendance,weight_capstone,att_presence_share').eq('id', courseId).maybeSingle(),
     sb.from('fd_chapter_progress').select('chapter,reading_done,quiz_passed,quiz_score').eq('student_id', uid).eq('course_id', courseId),
     sb.from('fd_attempt').select('arena_slug,is_correct,score_pct,attempt_no,created_at').eq('user_id', uid).or('course_id.eq.'+courseId+',course_id.is.null'),
@@ -10992,8 +11078,8 @@ function loadCompletion() {
     sb.from('fd_capstone').select('sim_score,rubric_score').eq('course_id', courseId).eq('student_id', uid).maybeSingle(),
     sb.from('fd_capstone_config').select('sim_share').eq('course_id', courseId).maybeSingle(),
     sb.from('fd_manual_exam_score').select('exam_id,points').eq('course_id', courseId).eq('student_id', uid)
-  ]); }).then(function(r) {
-    var course = r[0].data; if (!course) { host.innerHTML=''; return; }
+  ]); }).then(function(r) { return new Promise(function(resolveC){
+    var course = r[0].data; if (!course) { resolveC(null); return; }
     var manualPtsById={}; (r[9] && r[9].data ? r[9].data : []).forEach(function(m){ manualPtsById[m.exam_id]=m.points; });
     var prog = r[1].data ? r[1].data : [];
     var arenas = r[2].data ? r[2].data : [];
@@ -11041,7 +11127,7 @@ function loadCompletion() {
       });
       var wsum=comps.reduce(function(s,x){return s+x[2];},0);
       var total=wsum>0?comps.reduce(function(s,x){return s+x[1]*x[2];},0)/wsum:0;
-      renderCompletion(host, course, comps, total);
+      resolveC({ course:course, comps:comps, total:total });
     }
 
     if (examIds.length === 0) { finish({}); return; }
@@ -11073,7 +11159,7 @@ function loadCompletion() {
         afterPts(pointsById);
       }, function(){ afterPts({}); });
     });
-  });
+  }); });
 }
 
 function renderCompletion(host, course, comps, total) {
