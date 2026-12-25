@@ -88,6 +88,7 @@ var MNProctor = (function () {
     rules += '<li>Stay in this browser window and in fullscreen for the whole exam.</li>';
     rules += '<li>Do <b>not</b> open another window or tab, switch apps, or minimize.</li>';
     rules += '<li>Copy, paste, and right-click are disabled.</li>';
+    if(!window.IMQ_HAS_CALC){ rules += '<li>Need to calculate? Use the <b>Calculator</b> button on the page. Phones and separate calculators are not allowed.</li>'; }
     if(cam){
       rules += '<li>Your webcam <b>and microphone</b> stay on. A photo is saved when a rule is broken, and a short <b>video clip</b> is recorded if talking is detected during the exam.' + (exam.camera_mode==='block'?' A working camera is required to start.':'') + '</li>';
       rules += '<li>Hold your <b>photo ID</b> up to the camera and capture it below before starting.</li>';
@@ -161,6 +162,56 @@ var MNProctor = (function () {
   }
 
   // -- monitoring ------------------------------------------------------------
+  // -- on-screen calculator (Dec 2026) -----------------------------------------
+  // Proctored work forbids phones and separate calculators, so a basic calculator
+  // floats over the page while proctoring is active. Arithmetic only (+ - x / ( )
+  // and decimals), parsed by hand -- no eval. Skipped where the course's own quiz
+  // engine already shows one (Intro Micro sets window.IMQ_HAS_CALC).
+  function calcEval(s){
+    var t=String(s).replace(/\u00d7/g,'*').replace(/\u00f7/g,'/').replace(/\u2212/g,'-').replace(/\s+/g,'');
+    if(!t || !/^[0-9.+\-*\/()]*$/.test(t)){ return null; }
+    var pos=0;
+    function peek(){ return t.charAt(pos); }
+    function num(){ var st=pos; while(/[0-9.]/.test(peek())){ pos++; } if(st===pos){ throw new Error('x'); } var v=parseFloat(t.slice(st,pos)); if(isNaN(v)){ throw new Error('x'); } return v; }
+    function factor(){ var c=peek(); if(c==='-'){ pos++; return -factor(); } if(c==='+'){ pos++; return factor(); } if(c==='('){ pos++; var v=expr(); if(peek()!==')'){ throw new Error('x'); } pos++; return v; } return num(); }
+    function term(){ var v=factor(); while(peek()==='*'||peek()==='/'){ var o=t.charAt(pos++); var r=factor(); v=(o==='*')?v*r:v/r; } return v; }
+    function expr(){ var v=term(); while(peek()==='+'||peek()==='-'){ var o=t.charAt(pos++); var r=term(); v=(o==='+')?v+r:v-r; } return v; }
+    try{ var out=expr(); return (pos===t.length && isFinite(out)) ? out : null; }catch(e){ return null; }
+  }
+  function showCalculator(){
+    if(S.calc || window.IMQ_HAS_CALC){ return; }
+    var wrap=document.createElement('div'); wrap.id='mnpCalc';
+    wrap.style.cssText='position:fixed;right:14px;bottom:14px;z-index:10000;font:14px/1.3 system-ui,sans-serif;display:flex;flex-direction:column;align-items:flex-end;gap:6px;';
+    var panel=document.createElement('div');
+    panel.style.cssText='display:none;width:240px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.25);';
+    var field=document.createElement('input'); field.type='text'; field.setAttribute('inputmode','decimal'); field.setAttribute('autocomplete','off'); field.setAttribute('aria-label','Calculator');
+    field.style.cssText='width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:16px;font-family:monospace;text-align:right;color:#0f172a;background:#fff;';
+    var res=document.createElement('div'); res.style.cssText='min-height:20px;text-align:right;font-family:monospace;font-size:14px;color:#0f3d9e;margin:4px 2px 8px;';
+    function fmt(v){ return String(Math.round(v*1e6)/1e6); }
+    function show(){ var v=calcEval(field.value); res.textContent=(field.value && v!==null) ? '= '+fmt(v) : ''; return v; }
+    function equals(){ var v=show(); if(v!==null){ field.value=fmt(v); show(); } }
+    var grid=document.createElement('div'); grid.style.cssText='display:grid;grid-template-columns:repeat(4,1fr);gap:6px;';
+    ['7','8','9','\u00f7','4','5','6','\u00d7','1','2','3','\u2212','0','.','(',')','C','\u232b','+','='].forEach(function(k){
+      var b=document.createElement('button'); b.type='button'; b.textContent=k;
+      b.style.cssText='padding:9px 0;border:1px solid #cbd5e1;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer;'+(k==='='?'background:#0f3d9e;color:#fff;':'background:#fff;color:#0f172a;');
+      b.addEventListener('click', function(){
+        if(k==='C'){ field.value=''; } else if(k==='\u232b'){ field.value=field.value.slice(0,-1); } else if(k==='='){ equals(); return; } else { field.value+=k; }
+        show();
+      });
+      grid.appendChild(b);
+    });
+    field.addEventListener('input', show);
+    field.addEventListener('keydown', function(ev){ if(ev.key==='Enter'){ ev.preventDefault(); equals(); } });
+    var note=document.createElement('div'); note.style.cssText='font-size:11px;color:#64748b;margin-top:6px;'; note.textContent='Type or tap. Enter the rounded result in your answer.';
+    panel.appendChild(field); panel.appendChild(res); panel.appendChild(grid); panel.appendChild(note);
+    var btn=document.createElement('button'); btn.type='button'; btn.textContent='Calculator';
+    btn.style.cssText='padding:9px 16px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font-weight:600;font-size:14px;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.2);';
+    btn.addEventListener('click', function(){ var open=panel.style.display==='none'; panel.style.display=open?'':'none'; btn.textContent=open?'Hide calculator':'Calculator'; if(open){ try{ field.focus(); }catch(e){} } });
+    wrap.appendChild(panel); wrap.appendChild(btn);
+    document.body.appendChild(wrap); S.calc=wrap;
+  }
+  function hideCalculator(){ if(S.calc && S.calc.parentNode){ S.calc.parentNode.removeChild(S.calc); } S.calc=null; }
+
   function start(exam, user){
     S.exam = exam; S.user = user;
     window.__mnpUserId = user ? user.id : null;
@@ -172,6 +223,7 @@ var MNProctor = (function () {
     var label = (exam && exam.sessionLabel) ? exam.sessionLabel : 'exam';
     b.innerHTML='<span>\uD83D\uDD12 Proctored ' + label + ' in progress \u2014 stay in fullscreen; leaving this tab is recorded.</span><span id="mnpCount" style="color:#9b87e0;"></span>';
     document.body.appendChild(b); S.banner=b;
+    showCalculator();
 
     S.handlers.vis=function(){ if(document.hidden){ flag('left the exam tab / minimized'); } };
     // A raw window blur is a WEAK signal. It also fires while the page is still
@@ -415,6 +467,7 @@ var MNProctor = (function () {
   function stop(){
     if(!S.active){ return; }
     S.active=false;
+    hideCalculator();
     stopCamera();
     document.removeEventListener('visibilitychange', S.handlers.vis);
     window.removeEventListener('blur', S.handlers.blur);
@@ -451,11 +504,181 @@ var MNProctor = (function () {
   }
   function isActive(){ return S.active; }
 
+
+  // -- instructor review comments (emailed to the student) ------------------
+  // Adds an outcome + comment box under each student's integrity record. Saving a
+  // comment stores it (mn_proctor_review_save) and the server emails the student.
+  function mnpReviewApp(table){
+    var p = String(table || TABLE || '').split('_')[0];
+    return p === 'mn' ? 'eq' : p;
+  }
+  // -- student: my integrity record (Dec 2026) ----------------------------------
+  // Lists the signed-in student's own proctored quizzes and exams: the flags that
+  // were recorded, the instructor's decision and comment, and a one-time appeal.
+  // Server: mn_proctor_my_records / mn_proctor_appeal_submit (security definer,
+  // own rows only).
+  var MNP_DEC = { cleared: ['Cleared', '#2ec27e'], warning: ['Warning', '#f5a623'], violation: ['Integrity violation', '#e5484d'], needs_review: ['Under review', '#7c5cff'] };
+  var MNP_APPEAL = { open: 'Appeal sent, awaiting your instructor', upheld: 'Appeal upheld', denied: 'Appeal not upheld' };
+  function mnpWhen(t){ if(!t){ return ''; } try{ var d=new Date(t); return isNaN(d.getTime()) ? String(t) : d.toLocaleString(); }catch(e){ return String(t); } }
+  function renderMyIntegrity(hostEl, opts){
+    opts = opts || {};
+    if(!hostEl || !SB || !SB.rpc){ return; }
+    var app = mnpReviewApp(opts.table);
+    hostEl.innerHTML = opts.hideIfEmpty ? '' : '<div style="opacity:.7;font-size:13px;">Loading your integrity record\u2026</div>';
+    SB.rpc('mn_proctor_my_records', { p_app: app }).then(function(res){
+      if(res && res.error){ if(!opts.hideIfEmpty){ hostEl.innerHTML = ''; } return; }
+      var rows = (res && res.data) ? res.data : [];
+      if(typeof rows === 'string'){ try{ rows = JSON.parse(rows); }catch(e){ rows = []; } }
+      if(opts.courseId){ rows = rows.filter(function(r){ return String(r.course_id) === String(opts.courseId); }); }
+      rows.sort(function(a,b){ return String(b.updated_at||'').localeCompare(String(a.updated_at||'')); });
+      var head = '<h3 style="font-size:16px;margin:0 0 4px;">My integrity record</h3>' +
+        '<div style="font-size:12.5px;opacity:.75;margin-bottom:10px;">What the proctoring recorded on your quizzes and exams, and your instructor\u2019s decision. A flag is a reason for review, not proof of wrongdoing. You can appeal a record once.</div>';
+      if(!rows.length){
+        hostEl.innerHTML = opts.hideIfEmpty ? '' : '<div style="border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:14px;">' + head + '<div style="font-size:13px;opacity:.7;">No proctored quizzes or exams yet.</div></div>';
+        return;
+      }
+      var html = '<div style="border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:14px;">' + head;
+      rows.forEach(function(r, i){
+        var rv = r.review || null, ap = r.appeal || null, flags = r.flags || [];
+        var pill = rv && MNP_DEC[rv.decision] ? '<span style="background:' + MNP_DEC[rv.decision][1] + ';color:#fff;border-radius:20px;padding:2px 10px;font-size:11px;font-weight:600;">' + MNP_DEC[rv.decision][0] + '</span>'
+          : '<span style="border:1px solid rgba(128,128,128,.4);border-radius:20px;padding:2px 10px;font-size:11px;">Not reviewed</span>';
+        html += '<div style="border-top:1px solid rgba(128,128,128,.2);padding:10px 0;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><b style="font-size:14px;">' + esc(r.label || 'Proctored assessment') + '</b>' + pill + '</div>' +
+          '<div style="font-size:12px;opacity:.7;margin-top:2px;">' + esc(mnpWhen(r.updated_at)) + ' \u00b7 ' + (Number(r.violations)||0) + ' flag' + ((Number(r.violations)||0) === 1 ? '' : 's') + '</div>';
+        if(flags.length){
+          html += '<div style="margin-top:6px;">' + flags.map(function(f){ return '<div style="font-size:12px;opacity:.8;">' + esc(String(f.t||'').replace('T',' ').slice(0,19)) + ' \u2014 ' + esc(f.reason||'') + '</div>'; }).join('') + '</div>';
+        } else {
+          html += '<div style="font-size:12px;opacity:.6;margin-top:6px;">Nothing notable was recorded.</div>';
+        }
+        if(rv && rv.note){ html += '<div style="font-size:13px;margin-top:8px;"><b>Instructor\u2019s comment:</b> ' + esc(rv.note) + '</div>'; }
+        if(ap){
+          html += '<div style="font-size:13px;margin-top:8px;"><b>Your appeal</b> \u2014 ' + esc(MNP_APPEAL[ap.status] || ap.status) + '<div style="font-size:12.5px;opacity:.85;margin-top:2px;">' + esc(ap.message||'') + '</div>' +
+            (ap.response ? '<div style="font-size:12.5px;margin-top:4px;"><b>Instructor\u2019s answer:</b> ' + esc(ap.response) + '</div>' : '') + '</div>';
+        } else if((Number(r.violations)||0) > 0 || flags.length || (rv && (rv.decision === 'warning' || rv.decision === 'violation'))){
+          html += '<details style="margin-top:8px;"><summary style="font-size:12.5px;cursor:pointer;">Appeal this record</summary>' +
+            '<textarea data-mnpap="' + i + '" rows="3" maxlength="3000" placeholder="Explain what happened." style="width:100%;box-sizing:border-box;margin-top:6px;font:inherit;font-size:13px;padding:6px;border-radius:6px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;"></textarea>' +
+            '<div style="display:flex;gap:8px;align-items:center;margin-top:6px;"><button type="button" data-mnpapsend="' + i + '" style="font-size:12px;padding:5px 12px;border-radius:6px;border:0;background:#3b6ef5;color:#fff;cursor:pointer;">Send appeal</button><span data-mnpapmsg="' + i + '" style="font-size:12px;opacity:.8;"></span></div></details>';
+        }
+        html += '</div>';
+      });
+      html += '</div>';
+      hostEl.innerHTML = html;
+      Array.prototype.forEach.call(hostEl.querySelectorAll('[data-mnpapsend]'), function(b){
+        b.addEventListener('click', function(){
+          var i = +b.getAttribute('data-mnpapsend'), r = rows[i];
+          var ta = hostEl.querySelector('[data-mnpap="' + i + '"]'), m = hostEl.querySelector('[data-mnpapmsg="' + i + '"]');
+          b.disabled = true; if(m){ m.textContent = 'Sending\u2026'; }
+          SB.rpc('mn_proctor_appeal_submit', { p_app: app, p_course: String(r.course_id), p_exam: String(r.exam_id), p_message: ta ? ta.value : '' }).then(function(x){
+            if(x && x.error){ b.disabled = false; if(m){ m.textContent = x.error.message || 'Could not send.'; } return; }
+            renderMyIntegrity(hostEl, opts);
+          }, function(e){ b.disabled = false; if(m){ m.textContent = (e && e.message) || 'Could not send.'; } });
+        });
+      });
+    }, function(){ if(!opts.hideIfEmpty){ hostEl.innerHTML = ''; } });
+  }
+  function mnpReviewUI(hostEl, examId, rows, table){
+    if(!SB || !SB.rpc || !rows || !rows.length){ return; }
+    var app = mnpReviewApp(table);
+    var courseByStu = {}; var courses = {};
+    rows.forEach(function(r){ if(r.course_id){ courseByStu[r.student_id] = String(r.course_id); courses[String(r.course_id)] = true; } });
+    var cids = Object.keys(courses);
+    if(!cids.length){ return; }
+    // Appeals from students on this assessment, with a response box (Dec 2026).
+    cids.forEach(function(cid){
+      SB.rpc('mn_proctor_appeal_list', { p_app: app, p_course: cid, p_exam: String(examId) }).then(function(res){
+        if(!res || res.error || !res.data || !res.data.length){ return; }
+        res.data.forEach(function(a){
+          Array.prototype.forEach.call(hostEl.querySelectorAll('.mnpSnap'), function(w){
+            var parts = (w.getAttribute('data-snap') || '').split('/');
+            if(parts[parts.length - 1] !== a.student_id || w.parentNode.querySelector('.mnpAp')){ return; }
+            var box = document.createElement('div'); box.className = 'mnpAp';
+            box.style.cssText = 'margin-top:10px;border-top:1px solid rgba(128,128,128,.2);padding-top:8px;';
+            var stLbl = { open: 'Open', upheld: 'Upheld', denied: 'Not upheld' };
+            box.innerHTML = '<div style="font-size:12.5px;font-weight:600;">Student appeal <span style="font-weight:400;opacity:.75;">(' + esc(stLbl[a.status] || a.status) + ')</span></div>' +
+              '<div style="font-size:12.5px;margin:4px 0 6px;">' + esc(a.message || '') + '</div>' +
+              '<textarea class="mnpApResp" rows="2" maxlength="3000" placeholder="Your answer to the student (they see it in their integrity record)" style="width:100%;box-sizing:border-box;font:inherit;font-size:12.5px;padding:6px;border-radius:6px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;"></textarea>' +
+              '<div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">' +
+                '<button type="button" data-st="upheld" style="font-size:12px;padding:5px 12px;border-radius:6px;border:0;background:#2ec27e;color:#fff;cursor:pointer;">Uphold appeal</button>' +
+                '<button type="button" data-st="denied" style="font-size:12px;padding:5px 12px;border-radius:6px;border:0;background:#e5484d;color:#fff;cursor:pointer;">Do not uphold</button>' +
+                '<span class="mnpApMsg" style="font-size:12px;opacity:.8;"></span></div>';
+            box.querySelector('.mnpApResp').value = a.response || '';
+            w.parentNode.appendChild(box);
+            Array.prototype.forEach.call(box.querySelectorAll('[data-st]'), function(btn){
+              btn.addEventListener('click', function(){
+                var m = box.querySelector('.mnpApMsg'); m.textContent = 'Saving\u2026';
+                SB.rpc('mn_proctor_appeal_respond', { p_app: app, p_course: cid, p_exam: String(examId), p_student: a.student_id,
+                  p_status: btn.getAttribute('data-st'), p_response: box.querySelector('.mnpApResp').value }).then(function(x){
+                  if(x && x.error){ m.textContent = x.error.message || 'Could not save.'; return; }
+                  m.textContent = 'Saved. The student sees your answer in their integrity record.';
+                }, function(){ m.textContent = 'Could not save.'; });
+              });
+            });
+          });
+        });
+      }, function(){});
+    });
+    var DEC = [['cleared','Cleared: no concern'],['warning','Warning'],['violation','Integrity violation'],['needs_review','Needs further review']];
+    var DECLBL = {}; DEC.forEach(function(d){ DECLBL[d[0]] = d[1]; });
+    var lists = cids.map(function(cid){
+      return SB.rpc('mn_proctor_review_list', { p_app: app, p_course: cid, p_exam: String(examId) }).then(function(res){
+        return res && !res.error ? (res.data || []) : null;
+      }, function(){ return null; });
+    });
+    Promise.all(lists).then(function(all){
+      var byStu = {}; var ok = false;
+      all.forEach(function(l){ if(l){ ok = true; l.forEach(function(x){ byStu[x.student_id] = x; }); } });
+      if(!ok){ return; }  // not staff for this course (or feature not installed): show nothing
+      Array.prototype.forEach.call(hostEl.querySelectorAll('.mnpSnap'), function(w){
+        var parts = (w.getAttribute('data-snap') || '').split('/');
+        var sid = parts[parts.length - 1];
+        var cid = courseByStu[sid];
+        if(!cid || w.parentNode.querySelector('.mnpRev')){ return; }
+        var cur = byStu[sid] || null;
+        var box = document.createElement('div');
+        box.className = 'mnpRev';
+        box.style.cssText = 'margin-top:10px;border-top:1px solid rgba(128,128,128,.2);padding-top:8px;';
+        var opts = DEC.map(function(d){ return '<option value="'+d[0]+'"'+((cur && cur.decision===d[0]) || (!cur && d[0]==='cleared') ? ' selected' : '')+'>'+esc(d[1])+'</option>'; }).join('');
+        box.innerHTML =
+          '<div style="font-size:12.5px;font-weight:600;margin-bottom:4px;">Instructor review</div>'+
+          '<div class="mnpRevCur" style="font-size:11.5px;opacity:.7;margin-bottom:6px;"></div>'+
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">'+
+            '<label style="font-size:12px;">Outcome <select class="mnpRevDec" style="font-size:12px;padding:3px 6px;">'+opts+'</select></label></div>'+
+          '<textarea class="mnpRevNote" rows="3" maxlength="4000" placeholder="Comment to the student. It is emailed to them when you save." style="width:100%;box-sizing:border-box;font:inherit;font-size:12.5px;padding:6px;border-radius:6px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;"></textarea>'+
+          '<div style="display:flex;gap:8px;align-items:center;margin-top:6px;">'+
+            '<button type="button" class="mnpRevSave" style="font-size:12px;padding:5px 12px;border-radius:6px;border:0;background:#3b6ef5;color:#fff;cursor:pointer;">Save</button>'+
+            '<span class="mnpRevMsg" style="font-size:12px;opacity:.8;"></span></div>';
+        w.parentNode.appendChild(box);
+        var note = box.querySelector('.mnpRevNote');
+        var curEl = box.querySelector('.mnpRevCur');
+        function showCur(c){
+          curEl.textContent = c ? ('Saved: ' + (DECLBL[c.decision] || c.decision) + (c.reviewer ? ' by ' + c.reviewer : '') +
+            (c.reviewed_at ? ' on ' + String(c.reviewed_at).replace('T',' ').slice(0,16) : '')) : 'No review saved yet.';
+        }
+        showCur(cur);
+        if(cur && cur.note){ note.value = cur.note; }
+        box.querySelector('.mnpRevSave').addEventListener('click', function(){
+          var btn = this; var msg = box.querySelector('.mnpRevMsg');
+          var dec = box.querySelector('.mnpRevDec').value; var txt = note.value;
+          var hasNote = !!txt.replace(/\s/g, '');
+          var changed = !cur || (cur.note || '') !== txt.replace(/^\s+|\s+$/g, '');
+          if(hasNote && changed && !window.confirm('Save this review? The comment will be emailed to the student.')){ return; }
+          btn.disabled = true; msg.textContent = 'Saving\u2026';
+          SB.rpc('mn_proctor_review_save', { p_app: app, p_course: cid, p_exam: String(examId), p_student: sid, p_decision: dec, p_note: txt }).then(function(res){
+            btn.disabled = false;
+            if(res && res.error){ msg.textContent = res.error.message || 'Could not save.'; return; }
+            cur = { decision: dec, note: txt.replace(/^\s+|\s+$/g, ''), reviewer: 'you', reviewed_at: new Date().toISOString() };
+            showCur(cur);
+            msg.textContent = hasNote ? (changed ? 'Saved. The comment is being emailed to the student.' : 'Saved.') : 'Saved (no comment, so no email).';
+          }, function(e){ btn.disabled = false; msg.textContent = (e && e.message) || 'Could not save.'; });
+        });
+      });
+    });
+  }
   // -- instructor integrity viewer ------------------------------------------
   // hostEl: element to render into. Reads events + signed snapshot URLs.
-  function renderIntegrityLog(examId, hostEl){
+  function renderIntegrityLog(examId, hostEl, table){
     hostEl.innerHTML='<div style="opacity:.7;font-size:13px;">Loading integrity log\u2026</div>';
-    SB.from(TABLE).select('student_id,violations,events,updated_at').eq('exam_id',examId).order('violations',{ascending:false}).then(function(res){
+    SB.from(table || TABLE).select('student_id,course_id,violations,events,updated_at').eq('exam_id',examId).order('violations',{ascending:false}).then(function(res){
       if(res.error){ hostEl.innerHTML='<div style="opacity:.7;">'+esc(res.error.message)+'</div>'; return; }
       var rows=res.data?res.data:[];
       if(rows.length===0){ hostEl.innerHTML='<div style="opacity:.7;font-size:13px;">No proctoring events recorded yet.</div>'; return; }
@@ -477,6 +700,7 @@ var MNProctor = (function () {
           '</div>';
         });
         hostEl.innerHTML=html;
+        try{ mnpReviewUI(hostEl, examId, rows, table); }catch(_e){}
         Array.prototype.forEach.call(hostEl.querySelectorAll('.mnpSnap'), function(w){
           var prefix=w.getAttribute('data-snap');
           SB.storage.from(BUCKET).list(prefix, { limit:100, sortBy:{ column:'name', order:'desc' } }).then(function(lr){
@@ -543,6 +767,7 @@ var MNProctor = (function () {
     persist: persist,
     isActive: isActive,
     renderIntegrityLog: renderIntegrityLog,
+    renderMyIntegrity: renderMyIntegrity,
     clearLog: clearLog
   };
 })();

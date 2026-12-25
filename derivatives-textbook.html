@@ -15,7 +15,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="fd-progress.js?v=fd1"></script>
+<script src="fd-progress.js?v=gate1"></script>
 <script src="mn-submit.js?v=retry1"></script>
 <script src="fd-backend.js?v=fd1"></script>
 <script>try{var _a=JSON.parse(localStorage.getItem('fd_a11y')||'{}');var _d=document.documentElement;if(_a.z&&_a.z>1)_d.classList.add('a11y-z'+_a.z);if(_a.hc)_d.classList.add('a11y-hc');if(_a.cb)_d.classList.add('a11y-cb');}catch(e){}</script>
@@ -5860,7 +5860,32 @@ function updateProgressBar() {
   if (fill) { fill.style.width = pct + "%"; }
 }
 
+var READ_GATE_EXEMPT = [];
+// Reading credit is earned: an enrolled student must have viewed every section and spent the
+// minimum time in the chapter (the corner panel shows both) before the button gives credit.
 function markComplete(chId) {
+  var mod = global_SAProgress();
+  if (PROGRESS.completed[chId] || !mod || !mod.readingState || !mod.courseId) { finishComplete(chId); return; }
+  mod.courseId().then(function (cid) {
+    var st = (cid && READ_GATE_EXEMPT.indexOf(cid) < 0) ? mod.readingState() : null;
+    var meta = chapterById(chId);
+    if (st && !st.done && meta && st.chapter === meta.num) { showReadingNeed(chId, st); return; }
+    finishComplete(chId);
+  }, function () { finishComplete(chId); });
+}
+function showReadingNeed(chId, st) {
+  var btn = document.getElementById("mc-" + chId); if (!btn) { return; }
+  var id = "mc-need-" + chId, box = document.getElementById(id), need = [];
+  if (st.sections < st.totalSections) { need.push("complete the remaining " + (st.totalSections - st.sections) + " of " + st.totalSections + " sections"); }
+  if (st.secsLeft > 0) { need.push("spend about " + Math.max(1, Math.ceil(st.secsLeft / 60)) + " more minute" + (st.secsLeft > 60 ? "s" : "") + " in this chapter"); }
+  if (!box) {
+    box = document.createElement("p"); box.id = id; box.setAttribute("role", "status");
+    box.style.cssText = "margin:12px 0;font-size:14px;line-height:1.5;flex-basis:100%;";
+    btn.parentNode.parentNode.insertBefore(box, btn.parentNode);
+  }
+  box.textContent = "To earn reading credit, " + (need.join(" and ") || "finish the check") + ". The panel in the corner shows your progress.";
+}
+function finishComplete(chId) {
   PROGRESS.completed[chId] = true;
   saveProgress();
   var btn = document.getElementById("mc-" + chId);

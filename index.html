@@ -421,6 +421,7 @@
     <div class="side-foot">
       <div class="side-user" id="sideUser">-</div>
       <div class="side-role" id="sideRole">-</div>
+      <a class="btn btn-ghost btn-sm" id="helpLink" href="student-guide.html" target="_blank" rel="noopener" onclick="return mnHelp(this);" style="display:block;width:100%;text-align:center;text-decoration:none;margin-bottom:8px;">Help guide</a>
       <button class="btn btn-ghost btn-sm" id="signOutBtn" style="width:100%;">Sign out</button>
     </div>
   </aside>
@@ -516,6 +517,7 @@
       <h1 class="page-title" id="myGradesTitle">My Grades</h1>
       <div class="page-sub">Your weighted grade across reading, quizzes, arenas, exams, and assignments — with full detail.</div>
       <div id="myGradesBody" style="margin-top:16px;"></div>
+      <div id="myIntegrityBody" style="margin-top:24px;"></div>
     </section>
 
     <!-- PROGRESS -->
@@ -563,7 +565,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="mn-course-files.js?v=1" data-fam="fd" data-client="sb"></script>
-<script src="mn-proctor.js?v=noface1"></script>
+<script src="mn-proctor.js?v=calc2"></script>
 <script src="mn-lms-export.js?v=lms1"></script>
 <script src="fd-diagrams.js?v=fd1"></script>
 <script src="fd-generators.js?v=fd2"></script>
@@ -571,13 +573,13 @@
 <script src="fd-backend.js?v=fd1"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="sheetwise-core.js?v=fdsw1"></script>
-<script src="fd-sw-portal.js?v=fdsw1"></script>
+<script src="fd-sw-portal.js?v=fdsw2"></script>
 <script>
 /* ====================================================================
    CONFIG
    ==================================================================== */
 var SUPABASE_URL = 'https://rtaiivegcqqmdchpguzn.supabase.co';
-var SA_BUILD = 'derivatives-portal-2026-11-initial';
+var SA_BUILD = 'derivatives-portal-2026-12-integrity-guides';
 var SUPABASE_ANON_KEY = 'sb_publishable_KCPCMiKYQoEUgG45DVF5uA_ke-UxQKm';
 /* The supabase-js bundle comes from a CDN. On a network that blocks jsdelivr
    (some campus networks and most content blockers do), window.supabase is
@@ -1543,7 +1545,7 @@ function switchView(view){
     if(view==='myexams'){ loadMyExams(); }
     if(view==='myassignments'){ loadMyAssignments(); }
     if(view==='mycapstone'){ loadMyCapstone(); }
-    if(view==='mygrades'){ loadMyGrades(); }
+    if(view==='mygrades'){ loadMyGrades(); if(typeof MNProctor!=='undefined' && MNProctor.renderMyIntegrity && $('myIntegrityBody')){ MNProctor.renderMyIntegrity($('myIntegrityBody')); } }
     if(view==='practice'){ /* practice drill retired; use Take graded quiz */ }
     return;
   }
@@ -1660,7 +1662,7 @@ function openCourseModal(courseId){
     join_code:c?c.join_code:randomCode(), requires_payment:c?c.requires_payment:true,
     access_starts:c?(c.access_starts||''):'', access_ends:c?(c.access_ends||''):'',
     review_quizzes:c?!!c.review_quizzes:false, review_arenas:c?!!c.review_arenas:false, review_exams:c?!!c.review_exams:false,
-    wr:c?c.weight_reading:0.10, wq:c?c.weight_quizzes:0.20, wa:c?c.weight_arenas:0.15, wm:c?c.weight_midterm:0.20, wf:c?c.weight_final:0.25,
+    wr:c?c.weight_reading:0.10, wq:c?c.weight_quizzes:0.20, wa:c?c.weight_arenas:0.15, wm:c?c.weight_midterm:0.25, wf:c?c.weight_final:0.30,
     watt:c?(c.weight_attendance!=null?c.weight_attendance:0):0, attShare:c?(c.att_presence_share!=null?c.att_presence_share:0.7):0.7 };
   var m=document.createElement('div'); m.className='modal-bg';
   m.innerHTML='<div class="modal"><h2>'+(isNew?'New course':'Edit course')+'</h2>'+
@@ -11423,5 +11425,19 @@ sb.auth.onAuthStateChange(function(event, session){
 try { console.log('%cFinancial Derivatives build: ' + SA_BUILD + ' | tree renderer present: ' + (typeof renderTreeFigure !== 'undefined') + ' | matrix renderer present: ' + (typeof renderMatrixFigure !== 'undefined'), 'color:#7c6df2;font-weight:bold'); } catch(e){}
 </script>
 <script src="macronations-enhance.js" defer></script>
+<script>
+/* Help guide link: staff get the instructor guide. It does not open during a proctored quiz or exam,
+   because leaving the page there is recorded. */
+function mnHelp(a){
+  try{
+    if((window.MNProctor && MNProctor.isActive && MNProctor.isActive()) || (window.PXProctor && PXProctor.isActive && PXProctor.isActive())){ a.textContent='Help opens after you submit'; return false; }
+    var s=(typeof State!=='undefined' && State) ? State : {};
+    var staff=s.role==='admin' || s.role==='professor' || s.role==='instructor' || s.isTA;
+    if(!staff && s.staff){ for(var k in s.staff){ if(Object.prototype.hasOwnProperty.call(s.staff,k)){ staff=true; break; } } }
+    a.textContent='Help guide'; a.href=staff?'instructor-guide.html':'student-guide.html';
+  }catch(e){}
+  return true;
+}
+</script>
 </body>
 </html>
